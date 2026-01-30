@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Coimbatore Bus Route Finder — Route Details</title>
+
+<!--
+  route-details.html
+  - Reads selectedTripPayload from localStorage
+  - Computes deterministic travelMinutes between stops (same function as buses.html)
+  - Builds cumulative arrival times for each stop between start & end inclusive
+  - Displays a vertical timeline: dot + stop name + arrival time
+  - Back arrow returns to buses.html (keeps savedStart/savedEnd so buses page will re-show)
+-->
+
+<style>
+  :root{ --accent:#1e90ff; --accent2:#ffb347; --muted:#6f8598; }
+  body{ margin:0; font-family:Inter,system-ui, -apple-system, "Segoe UI", Roboto, Arial; background: linear-gradient(180deg,#f6fbff,#ffffff); color:#052634; }
+  .wrap{ max-width:900px; margin:20px auto; padding:16px; }
+  .top{ display:flex; gap:12px; align-items:center; margin-bottom:12px; }
+  .back{ cursor:pointer; padding:8px 10px; border-radius:10px; background:linear-gradient(180deg,#fff,#f1f9ff); border:1px solid rgba(6,48,74,0.06); }
+  .title{ font-weight:800; font-size:18px; }
+  .meta{ color:var(--muted); font-size:13px; margin-top:6px; }
+
+  .card{ background:linear-gradient(180deg,#fff,#f8fbff); border-radius:12px; padding:16px; border:1px solid rgba(6,48,74,0.04); box-shadow: 0 12px 30px rgba(2,20,40,0.04); }
+
+  /* timeline */
+  .timeline{ display:flex; gap:18px; margin-top:16px; }
+  .line{ width:4px; background: linear-gradient(180deg,var(--accent), #6dd5ed); border-radius:6px; position:relative; margin-left:8px; }
+  .stops{ flex:1; }
+  .stop-row{ display:flex; gap:12px; align-items:center; padding:10px 6px; }
+  .dot{
+    width:14px; height:14px; border-radius:50%; background: linear-gradient(90deg,var(--accent),var(--accent2));
+    box-shadow: 0 8px 20px rgba(30,144,255,0.08);
+  }
+  .stop-name{ font-weight:800; }
+  .stop-time{ margin-left:auto; color:var(--muted); font-weight:700; min-width:78px; text-align:right; }
+  .legend{ margin-top:12px; color:var(--muted); font-size:13px; }
+
+  @media (max-width:640px){ .timeline{ flex-direction:column; } .line{ display:none; } .stop-row{ padding-left:0; } }
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="top">
+      <div class="back" onclick="goBack()">← Back</div>
+      <div>
+        <div class="title" id="title">Trip Details</div>
+        <div class="meta" id="meta">Loading…</div>
+      </div>
+    </div>
+
+    <div class="card" id="content">
+      <!-- timeline rendered here -->
+      <div id="timelineRoot">Loading timeline…</div>
+    </div>
+
+    <div class="legend">Times shown are calculated using sample stop-to-stop travel times (3–10 mins each). Replace dataset for production.</div>
+  </div>
+
+<script>
+/* travelMinutes function must match buses.html: deterministic mapping 3..10 */
+function travelMinutes(a, b){
+  const s = (a||'') + '->' + (b||'');
+  let h = 2166136261 >>> 0;
+  for(let i=0;i<s.length;i++){
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  return 3 + (h % 8);
+}
+function fmt(mins){ mins = ((mins%1440)+1440)%1440; const h=Math.floor(mins/60), m=mins%60; return String(h).padStart(2,'0')+':'+String(m).padStart(2,'0'); }
+
+/* Read selected payload */
+const payloadRaw = localStorage.getItem('selectedTripPayload');
+if(!payloadRaw){
+  document.getElementById('timelineRoot').innerHTML = '<div style="color:#7a2323; padding:12px">No trip selected. Go back and choose a trip.</div>';
+} else {
+  try {
+    const payload = JSON.parse(payloadRaw);
+    const trip = payload.selectedTrip;
+    const start = payload.searchStart;
+    const end = payload.searchEnd;
+    const departMins = trip.departMins; // minutes since midnight
+
+    // find indices
+    const viaLower = trip.via.map(v=>v.toLowerCase());
+    let sIdx = viaLower.indexOf(start.toLowerCase());
+    let eIdx = viaLower.indexOf(end.toLowerCase());
+    if(sIdx === -1 || eIdx === -1){
+      // fallback: show entire route
+      sIdx = 0; eIdx = trip.via.length - 1;
+    }
+    if(sIdx > eIdx){
+      // if user picked reverse, swap so timeline goes from start->end properly
+      const tmp = sIdx; sIdx = eIdx; eIdx = tmp;
+    }
+
+    // Build timeline: cumulative minutes
+    const stops = trip.via.slice(sIdx, eIdx + 1);
+    const arrivalTimes = [];
+    let current = departMins;
+    arrivalTimes.push(current); // arrival at first stop = depart time (board)
+    for(let i=0;i<stops.length - 1;i++){
+      const mins = travelMinutes(stops[i], stops[i+1]);
+      current += mins;
+      arrivalTimes.push(current);
+    }
+
+    // page header
+    document.getElementById('title').textContent = `Bus ${trip.busNo} — ${fmt(departMins)} departure`;
+    document.getElementById('meta').textContent = `${start} → ${end} • ${stops.length} stops • Arrives at ${fmt(arrivalTimes[arrivalTimes.length - 1])}`;
+
+    // render timeline
+    const root = document.getElementById('timelineRoot');
+    root.innerHTML = `
+      <div class="timeline">
+        <div style="width:18px; display:flex; justify-content:center;">
+          <div class="line" style="height:${(stops.length*64)}px"></div>
+        </div>
+        <div class="stops" id="stopsList"></div>
+      </div>
+    `;
+    const stopsList = document.getElementById('stopsList');
+    stops.forEach((stop, idx)=>{
+      const row = document.createElement('div');
+      row.className = 'stop-row';
+      row.innerHTML = `
+        <div class="dot" aria-hidden="true"></div>
+        <div style="min-width:180px"><div class="stop-name">${stop}</div><div style="font-size:13px;color:var(--muted)">${idx===0?'Board here':(idx===stops.length-1?'Alight here':'')}</div></div>
+        <div class="stop-time">${fmt(arrivalTimes[idx])}</div>
+      `;
+      stopsList.appendChild(row);
+    });
+
+  } catch(err){
+    document.getElementById('timelineRoot').innerHTML = '<div style="color:#7a2323; padding:12px">Unable to read trip data.</div>';
+  }
+}
+
+function goBack(){ window.location.href = 'buses.html'; }
+</script>
+</body>
+</html>

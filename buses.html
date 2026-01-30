@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Coimbatore Bus Route Finder — Buses</title>
+
+
+
+<style>
+  :root{ --accent:#1e90ff; --muted:#62798a; --card-shadow: 0 18px 40px rgba(2,20,40,0.06); }
+  body{ margin:0; font-family:Inter,system-ui, -apple-system, "Segoe UI", Roboto, Arial; background: linear-gradient(180deg,#f8fbff,#ffffff); color:#052634; }
+  .wrap{ max-width:1100px; margin:18px auto; padding:18px; }
+  .top{ display:flex; align-items:center; gap:12px; margin-bottom:12px; }
+  .back{ cursor:pointer; padding:8px 10px; border-radius:10px; background:linear-gradient(180deg,#fff,#f1f9ff); border:1px solid rgba(6,48,74,0.06); }
+  .title{ font-weight:800; font-size:18px; }
+  .sub{ color:var(--muted); font-size:13px; }
+
+  .results{ margin-top:14px; display:grid; gap:12px; grid-template-columns: repeat(auto-fill,minmax(260px,1fr)); }
+  .card{ border-radius:12px; padding:12px; background:linear-gradient(180deg,#fff,#f8fbff); box-shadow:var(--card-shadow); border:1px solid rgba(6,48,74,0.04); cursor:pointer; transition: transform .14s ease, box-shadow .14s ease; }
+  .card:hover{ transform: translateY(-8px); box-shadow: 0 26px 50px rgba(2,20,40,0.08); }
+  .badge{ background:linear-gradient(90deg,var(--accent),#4facfe); color:white; padding:6px 8px; border-radius:8px; font-weight:900; display:inline-block; }
+  .route{ font-weight:800; margin-top:8px; }
+  .time{ font-weight:900; font-size:20px; margin-top:6px; color:#072033; }
+  .muted{ color:var(--muted); font-size:13px; }
+
+  .empty{ padding:16px; border-radius:12px; background:linear-gradient(180deg,#fff6f6,#fffefc); border-left:6px solid #ff8a8a; color:#7a2323; }
+  .footer{ margin-top:18px; color:var(--muted); font-size:13px; text-align:center; }
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="top">
+      <div class="back" onclick="goBack()">← Back</div>
+      <div>
+        <div class="title" id="pageTitle">Trips</div>
+        <div class="sub" id="subText">Loading...</div>
+      </div>
+    </div>
+
+    <div id="resultsArea" class="results"></div>
+    <div id="nores" style="display:none" class="empty">No matching buses found for this route.</div>
+
+    <div class="footer">Click a trip to view the route timeline and stop arrival times.</div>
+  </div>
+
+<script>
+
+const busDatabase = [
+  { busNo:'S10', from:'Gandhipuram', to:'Ukkadam', via:['Gandhipuram','Town Hall','Railway Station','Ukkadam'], startAt:360, freqMins:120 },
+  { busNo:'33A', from:'Town Hall', to:'Peelamedu', via:['Town Hall','Gandhipuram','Hopes College','Peelamedu'], startAt:300, freqMins:90 },
+  { busNo:'7G', from:'Ukkadam', to:'Marudhamalai', via:['Ukkadam','Gandhipuram','Thudiyalur','Marudhamalai'], startAt:330, freqMins:120 },
+  { busNo:'96', from:'Gandhipuram', to:'Saravanampatti', via:['Gandhipuram','Peelamedu','Keeranatham','Saravanampatti'], startAt:360, freqMins:60 },
+  { busNo:'21C', from:'Peelamedu', to:'Ukkadam', via:['Peelamedu','Hopes','Gandhipuram','Ukkadam'], startAt:330, freqMins:90 },
+  { busNo:'45B', from:'Singanallur', to:'Gandhipuram', via:['Singanallur','Brookefields','Peelamedu','Gandhipuram'], startAt:360, freqMins:120 },
+  { busNo:'102', from:'RS Puram', to:'Town Hall', via:['RS Puram','Civic Centre','Gandhipuram','Town Hall'], startAt:360, freqMins:80 },
+  { busNo:'77', from:'Race Course', to:'Ukkadam', via:['Race Course','Gandhipuram','Railway Station','Ukkadam'], startAt:300, freqMins:100 },
+  { busNo:'12X', from:'Saravanampatti', to:'Peelamedu', via:['Saravanampatti','Keeranatham','Peelamedu'], startAt:360, freqMins:60 },
+  { busNo:'8C', from:'Ganapathy', to:'Marudhamalai', via:['Ganapathy','Peelamedu','Gandhipuram','Thudiyalur','Marudhamalai'], startAt:360, freqMins:90 }
+];
+
+function fmt(mins){ mins = ((mins%1440)+1440)%1440; const h=Math.floor(mins/60), m=mins%60; return String(h).padStart(2,'0')+':'+String(m).padStart(2,'0'); }
+
+
+function generateTrips(db){
+  const trips=[];
+  db.forEach(route=>{
+    const day=24*60;
+    const available=day-route.startAt;
+    const target=12;
+    let freq = Math.max(15, Math.round(available/target));
+    freq = Math.min(Math.max(Math.round(route.freqMins/2), freq), route.freqMins*2);
+    for(let t=route.startAt; t<day; t += freq){
+      trips.push({ busNo:route.busNo, via:route.via.slice(), from:route.from, to:route.to, departMins:t, departTime:fmt(t)});
+    }
+  });
+  return trips;
+}
+
+
+function travelMinutes(a, b){
+  const s = (a||'') + '->' + (b||'');
+  let h = 2166136261 >>> 0;
+  for(let i=0;i<s.length;i++){
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+
+  return 3 + (h % 8);
+}
+
+/* compute duration (minutes) for the subroute from startIndex to endIndex (inclusive indices on via array) */
+function computeDurationForIndices(via, sIdx, eIdx){
+  let sum = 0;
+  for(let i=sIdx; i<eIdx; i++){
+    sum += travelMinutes(via[i], via[i+1]);
+  }
+  return sum;
+}
+
+/* Load saved search inputs */
+const savedStart = localStorage.getItem('savedStart') || '';
+const savedEnd = localStorage.getItem('savedEnd') || '';
+document.getElementById('subText').textContent = (savedStart && savedEnd) ? `${savedStart} → ${savedEnd}` : 'No saved search';
+
+/* Load trips: prefer cached trips produced by search.html */
+let allTrips = [];
+const cache = localStorage.getItem('allTripsCache');
+if(cache){
+  try{ allTrips = JSON.parse(cache); } catch(e){ allTrips = generateTrips(busDatabase); }
+} else {
+  allTrips = generateTrips(busDatabase);
+}
+
+/* Find matches and render */
+function findAndRender(){
+  if(!savedStart || !savedEnd){
+    document.getElementById('resultsArea').innerHTML = '';
+    document.getElementById('nores').style.display = 'block';
+    document.getElementById('pageTitle').textContent = 'Trips — missing search';
+    return;
+  }
+  document.getElementById('pageTitle').textContent = `Trips: ${savedStart} → ${savedEnd}`;
+
+  const matches = allTrips.filter(trip=>{
+    const viaLower = trip.via.map(v=>v.toLowerCase());
+    const sIdx = viaLower.indexOf(savedStart.toLowerCase());
+    const eIdx = viaLower.indexOf(savedEnd.toLowerCase());
+    return sIdx !== -1 && eIdx !== -1 && sIdx < eIdx;
+  });
+
+  const area = document.getElementById('resultsArea');
+  area.innerHTML = '';
+
+  if(matches.length === 0){
+    document.getElementById('nores').style.display = 'block';
+    return;
+  } else {
+    document.getElementById('nores').style.display = 'none';
+  }
+
+  matches.sort((a,b)=> a.departMins - b.departMins);
+
+  matches.forEach(trip=>{
+    // compute indices
+    const viaLower = trip.via.map(v=>v.toLowerCase());
+    const sIdx = viaLower.indexOf(savedStart.toLowerCase());
+    const eIdx = viaLower.indexOf(savedEnd.toLowerCase());
+
+    const duration = computeDurationForIndices(trip.via, sIdx, eIdx); // in minutes
+    const arrival = trip.departMins + duration;
+    const durationStr = `${Math.floor(duration/60)}h ${duration%60}m`.replace(/^0h\s/,'').replace(/\s0m$/,'');
+    const card = document.createElement('div');
+    card.className = 'card';
+    card.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <div>
+          <div class="badge">${trip.busNo}</div>
+          <div class="route">${trip.from} → ${trip.to}</div>
+          <div class="muted">${trip.via.join(' • ')}</div>
+        </div>
+        <div style="text-align:right">
+          <div class="time">${trip.departTime}</div>
+          <div class="muted">Departs</div>
+        </div>
+      </div>
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-top:10px">
+        <div><strong>Arrives:</strong> ${fmt(arrival)}</div>
+        <div class="muted">${durationStr} • ${eIdx - sIdx} stops</div>
+      </div>
+    `;
+
+    // click: save selection + navigate to route-details.html
+    card.addEventListener('click', ()=>{
+      const payload = { selectedTrip: trip, searchStart: savedStart, searchEnd: savedEnd, departMins: trip.departMins };
+      localStorage.setItem('selectedTripPayload', JSON.stringify(payload));
+      window.location.href = 'route-details.html';
+    });
+
+    area.appendChild(card);
+  });
+}
+
+/* back to search (preserving inputs) */
+function goBack(){ window.location.href = 'search.html'; }
+
+/* run on load */
+findAndRender();
+</script>
+</body>
+</html>

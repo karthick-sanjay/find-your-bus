@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Coimbatore Bus Route Finder — Search</title>
+
+<!--
+  search.html
+  - Search inputs with autosuggest
+  - No "Clear" button per request
+  - Persists inputs to localStorage.savedStart / savedEnd
+  - On Find -> saves search and navigates to buses.html
+-->
+
+<style>
+  :root{
+    --bg1: #eaf4ff; --bg2:#f6fbff; --accent:#1e90ff; --accent2:#ffb347; --muted:#6f8598;
+    --card-shadow: 0 12px 30px rgba(2,20,40,0.06);
+  }
+  body{ margin:0; font-family:Inter,system-ui, -apple-system, "Segoe UI", Roboto, Arial; background: linear-gradient(180deg,var(--bg1),var(--bg2)); color:#052634; }
+  .page{ max-width:1100px; margin:22px auto; padding:18px; }
+
+  header{ display:flex; gap:14px; align-items:center; margin-bottom:12px; }
+  .logo{ width:64px;height:64px;border-radius:12px;background:linear-gradient(135deg,var(--accent),#6dd5ed);display:flex;align-items:center;justify-content:center;color:white;font-weight:800;font-size:18px; box-shadow: 0 10px 30px rgba(30,144,255,0.12); }
+  h1{ margin:0; font-size:20px; }
+  p.lead{ margin:4px 0 0; color:var(--muted); font-size:13px; }
+
+  .card{ background: linear-gradient(180deg, rgba(255,255,255,0.95), rgba(250,250,255,0.98)); border-radius:14px; padding:18px; box-shadow: var(--card-shadow); border:1px solid rgba(6,48,74,0.04); }
+
+  .grid{ display:grid; grid-template-columns: 420px 1fr; gap:20px; align-items:start; margin-top:18px; }
+  @media (max-width:980px){ .grid{ grid-template-columns: 1fr; } }
+
+  label{ display:block; font-weight:700; color:#0b3d55; margin-bottom:8px; font-size:13px; }
+  .field{ position:relative; margin-bottom:12px; }
+  input[type="text"]{ width:100%; padding:12px 14px; border-radius:10px; border:1px solid rgba(6,48,74,0.06); font-size:15px; background:linear-gradient(180deg,#fff,#fbfdff); outline:none; }
+  input[type="text"]:focus{ box-shadow: 0 8px 24px rgba(30,144,255,0.06); border-color:var(--accent); }
+
+  .suggestions{ position:absolute; left:0; right:0; top:68px; background:white; border-radius:10px; border:1px solid rgba(6,48,74,0.06); max-height:220px; overflow:auto; z-index:60; box-shadow:0 12px 30px rgba(2,20,40,0.06); display:none; }
+  .suggestions .item{ padding:10px 12px; cursor:pointer; display:flex; justify-content:space-between; align-items:center; gap:10px;}
+  .suggestions .item:hover{ background:linear-gradient(90deg, rgba(30,144,255,0.06), rgba(255,179,71,0.02)); }
+
+  .actions{ margin-top:8px; display:flex; gap:10px; }
+  .btn{ padding:12px 14px; border-radius:10px; border:none; cursor:pointer; font-weight:800; display:inline-flex; align-items:center; gap:10px; }
+  .btn-primary{ background:linear-gradient(90deg,var(--accent),#4facfe); color:white; box-shadow:0 12px 30px rgba(30,144,255,0.12); }
+  .hint{ margin-top:12px; color:var(--muted); font-size:13px; }
+
+  .right-panel{ padding:16px; }
+  .summary{ font-weight:800; color:#052634; }
+  .trip-list{ margin-top:12px; display:grid; gap:10px; }
+
+  .footer{ margin-top:20px; color:var(--muted); font-size:13px; text-align:center; }
+</style>
+</head>
+<body>
+  <div class="page">
+    <header>
+      <div class="logo">CB</div>
+      <div>
+        <h1>Coimbatore Bus Route Finder</h1>
+        <p class="lead">Search routes — click a trip to view stops and arrival times.</p>
+      </div>
+    </header>
+
+    <div class="grid">
+      <!-- LEFT: SEARCH PANEL -->
+      <div class="card">
+        <label for="start">Starting location</label>
+        <div class="field">
+          <input id="start" type="text" placeholder="Ex: Gandhipuram" oninput="showSuggestions(this.value,'start')" />
+          <div id="start-suggestions" class="suggestions"></div>
+        </div>
+
+        <label for="end">Destination</label>
+        <div class="field">
+          <input id="end" type="text" placeholder="Ex: Ukkadam" oninput="showSuggestions(this.value,'end')" />
+          <div id="end-suggestions" class="suggestions"></div>
+        </div>
+
+        <div class="actions">
+          <button class="btn btn-primary" onclick="goToBuses()">🔎 Find Buses</button>
+        </div>
+
+        <div class="hint">Tip: Suggestions come from the sample dataset. Inputs persist until you change them.</div>
+      </div>
+
+      <!-- RIGHT: SMALL INFO PANEL -->
+      <div class="card right-panel">
+        <div class="summary" id="summary">Enter start & destination to search</div>
+        <div class="trip-list" id="example-list">
+          <!-- Small preview of popular routes (JS will fill) -->
+        </div>
+      </div>
+    </div>
+
+    <div class="footer">Demo — replace sample data with real schedule when ready.</div>
+  </div>
+
+<script>
+/* -----------------------------
+  SAMPLE DATASET (same dataset used across pages)
+  - busDatabase: routes and a nominal start minute and freq (used to generate trips)
+  ----------------------------- */
+const busDatabase = [
+  { busNo:'S10', from:'Gandhipuram', to:'Ukkadam', via:['Gandhipuram','Town Hall','Railway Station','Ukkadam'], startAt:360, freqMins:120 },
+  { busNo:'33A', from:'Town Hall', to:'Peelamedu', via:['Town Hall','Gandhipuram','Hopes College','Peelamedu'], startAt:300, freqMins:90 },
+  { busNo:'7G', from:'Ukkadam', to:'Marudhamalai', via:['Ukkadam','Gandhipuram','Thudiyalur','Marudhamalai'], startAt:330, freqMins:120 },
+  { busNo:'96', from:'Gandhipuram', to:'Saravanampatti', via:['Gandhipuram','Peelamedu','Keeranatham','Saravanampatti'], startAt:360, freqMins:60 },
+  { busNo:'21C', from:'Peelamedu', to:'Ukkadam', via:['Peelamedu','Hopes','Gandhipuram','Ukkadam'], startAt:330, freqMins:90 },
+  { busNo:'45B', from:'Singanallur', to:'Gandhipuram', via:['Singanallur','Brookefields','Peelamedu','Gandhipuram'], startAt:360, freqMins:120 },
+  { busNo:'102', from:'RS Puram', to:'Town Hall', via:['RS Puram','Civic Centre','Gandhipuram','Town Hall'], startAt:360, freqMins:80 },
+  { busNo:'77', from:'Race Course', to:'Ukkadam', via:['Race Course','Gandhipuram','Railway Station','Ukkadam'], startAt:300, freqMins:100 },
+  { busNo:'12X', from:'Saravanampatti', to:'Peelamedu', via:['Saravanampatti','Keeranatham','Peelamedu'], startAt:360, freqMins:60 },
+  { busNo:'8C', from:'Ganapathy', to:'Marudhamalai', via:['Ganapathy','Peelamedu','Gandhipuram','Thudiyalur','Marudhamalai'], startAt:360, freqMins:90 }
+];
+
+/* Helper: format minutes -> HH:MM */
+function fmt(mins){
+  mins = ((mins%1440)+1440)%1440;
+  const h = Math.floor(mins/60), m = mins%60;
+  return String(h).padStart(2,'0') + ':' + String(m).padStart(2,'0');
+}
+
+/* Generate trips (medium density) */
+function generateTrips(db){
+  const trips = [];
+  db.forEach(route => {
+    const dayMins = 24*60;
+    const available = dayMins - route.startAt;
+    const targetTrips = 12;
+    let freq = Math.max(15, Math.round(available/targetTrips));
+    freq = Math.min(Math.max(Math.round(route.freqMins/2), freq), route.freqMins*2);
+    for(let t = route.startAt; t < dayMins; t += freq){
+      trips.push({
+        busNo: route.busNo,
+        via: route.via.slice(), // copy
+        from: route.from,
+        to: route.to,
+        departMins: t,
+        departTime: fmt(t)
+      });
+    }
+  });
+  return trips;
+}
+const allTrips = generateTrips(busDatabase);
+
+/* Build stop list for autosuggests */
+const stopsSet = new Set();
+busDatabase.forEach(r => r.via.forEach(s => stopsSet.add(s)));
+const allStops = Array.from(stopsSet).sort((a,b)=>a.localeCompare(b));
+
+/* Prefill from localStorage if present */
+const startInput = document.getElementById('start');
+const endInput = document.getElementById('end');
+startInput.value = localStorage.getItem('savedStart') || '';
+endInput.value = localStorage.getItem('savedEnd') || '';
+
+/* Suggestion logic (deterministic, simple) */
+function showSuggestions(text, field){
+  const box = document.getElementById(field + '-suggestions');
+  box.innerHTML = '';
+  if(!text || text.trim()===''){ box.style.display='none'; return; }
+  const q = text.trim().toLowerCase();
+  const filtered = allStops.filter(s => s.toLowerCase().includes(q)).slice(0,10);
+  if(filtered.length===0){ box.style.display='none'; return; }
+  filtered.forEach(s=>{
+    const div = document.createElement('div');
+    div.className = 'item';
+    div.innerHTML = `<span>${s}</span><small style="color:var(--muted)">${busCountForStop(s)} routes</small>`;
+    div.onclick = ()=>{ document.getElementById(field).value = s; box.style.display='none'; localStorage.setItem(field==='start'?'savedStart':'savedEnd', s); updateSummary(); };
+    box.appendChild(div);
+  });
+  box.style.display = 'block';
+}
+function busCountForStop(s){ return busDatabase.filter(r=>r.via.includes(s)).length; }
+document.addEventListener('click', e=>{ if(!e.target.closest('.field')){ document.getElementById('start-suggestions').style.display='none'; document.getElementById('end-suggestions').style.display='none'; } });
+
+/* Update right-hand summary preview */
+function updateSummary(){
+  const s = startInput.value.trim(), e = endInput.value.trim();
+  const summary = document.getElementById('summary');
+  if(s && e) summary.textContent = `Ready: ${s} → ${e} — click "Find Buses"`;
+  else if(s) summary.textContent = `From: ${s} — enter destination`;
+  else if(e) summary.textContent = `To: ${e} — enter start location`;
+  else summary.textContent = 'Enter start & destination to search';
+  // small preview sample
+  const list = document.getElementById('example-list'); list.innerHTML = '';
+  busDatabase.slice(0,5).forEach(r=>{
+    const d = document.createElement('div'); d.style.marginBottom='8px';
+    d.innerHTML = `<strong>${r.busNo}</strong> · <span style="color:var(--muted)">${r.via.join(' • ')}</span>`;
+    list.appendChild(d);
+  });
+}
+updateSummary();
+
+/* persist inputs as user types */
+startInput.addEventListener('input', e=>{ localStorage.setItem('savedStart', e.target.value); updateSummary(); });
+endInput.addEventListener('input', e=>{ localStorage.setItem('savedEnd', e.target.value); updateSummary(); });
+
+/* Navigate to buses.html and save search params in localStorage */
+function goToBuses(){
+  const s = startInput.value.trim(), e = endInput.value.trim();
+  if(!s || !e){ alert('Please fill both start and destination'); return; }
+  localStorage.setItem('savedStart', s);
+  localStorage.setItem('savedEnd', e);
+  // Save a light cache of trips so buses.html can use them without regenerating heavy data
+  localStorage.setItem('allTripsCache', JSON.stringify(allTrips));
+  // move to buses page
+  window.location.href = 'buses.html';
+}
+</script>
+</body>
+</html>
+
